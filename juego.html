@@ -511,6 +511,7 @@ body.touch .hud-dash{display:none}
       <div class="set-row"><label>Calidad gráfica<small>Baja mejora el rendimiento en equipos modestos</small></label>
         <div class="seg" id="set-quality"><button data-q="low">Baja</button><button data-q="high">Alta</button></div></div>
       <div class="set-row"><label>Mostrar FPS</label><button class="toggle" id="set-fps" aria-label="FPS"></button></div>
+      <div class="set-row"><label>Estadísticas anónimas<small>Ayuda a mejorar el juego. No se recogen datos personales</small></label><button class="toggle" id="set-analytics" aria-label="Estadísticas"></button></div>
       <div class="set-row"><label>Tutorial<small>Vuelve a mostrar la guía en el nivel 1</small></label><button class="btn btn-small" data-action="resetTutorial">REPETIR</button></div>
       <div class="set-row"><label>Borrar progreso<small>Elimina niveles, esencia, mejoras y logros</small></label><button class="btn btn-small btn-danger" data-action="resetProgress">BORRAR</button></div>
     </div>
@@ -716,6 +717,39 @@ const Icons = {
   nova: () => `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" fill="#fff"/><circle cx="12" cy="12" r="8.5" fill="none" stroke="#fff" stroke-width="1.6" opacity=".6"/></svg>`,
 };
 
+/* ============================ ANALÍTICA ============================= */
+/* Pega aquí tu ID de medición de Google Analytics 4 (formato G-XXXXXXXXXX).
+   Si lo dejas vacío, el juego no envía nada. Solo funciona cuando el juego
+   está publicado en una web (http/https), no al abrir el archivo local. */
+const GA_MEASUREMENT_ID = '';
+const Analytics = {
+  ready: false,
+  canSend() {
+    return !!GA_MEASUREMENT_ID && /^https?:$/.test(location.protocol) && Save.data && Save.data.settings.analytics !== false;
+  },
+  init() {
+    if (!GA_MEASUREMENT_ID || !/^https?:$/.test(location.protocol)) return;
+    window.dataLayer = window.dataLayer || [];
+    window.gtag = function () { window.dataLayer.push(arguments); };
+    window['ga-disable-' + GA_MEASUREMENT_ID] = Save.data.settings.analytics === false;
+    const sc = document.createElement('script');
+    sc.async = true; sc.src = 'https://www.googletagmanager.com/gtag/js?id=' + encodeURIComponent(GA_MEASUREMENT_ID);
+    document.head.appendChild(sc);
+    gtag('js', new Date());
+    gtag('config', GA_MEASUREMENT_ID, { anonymize_ip: true, device_type: isTouch ? 'touch' : 'desktop' });
+    this.ready = true;
+  },
+  /** Envía un evento personalizado (se ignora si la analítica está apagada). */
+  track(name, params = {}) {
+    if (!this.ready || !this.canSend()) return;
+    try { gtag('event', name, params); } catch (e) { /* nunca debe romper el juego */ }
+  },
+  setEnabled(on) {
+    if (GA_MEASUREMENT_ID) window['ga-disable-' + GA_MEASUREMENT_ID] = !on;
+    if (on && !this.ready) this.init();
+  },
+};
+
 /* ============================ GUARDADO ============================== */
 const SAVE_KEY = 'lumen_alexisdev_save_v1';
 const NUM_LEVELS = 10;
@@ -730,7 +764,7 @@ const Save = {
       stats: { games: 0, wins: 0, losses: 0, kills: 0, fragments: 0, time: 0, bossKills: 0, dashes: 0, coinsEarned: 0, maxCombo: 0, perfects: 0, fastWins: 0, endlessBest: 0, powerups: 0 },
       achievements: {},
       records: [],
-      settings: { music: 0.55, sfx: 0.8, muted: false, shake: true, quality: 'high', fps: false },
+      settings: { music: 0.55, sfx: 0.8, muted: false, shake: true, quality: 'high', fps: false, analytics: true },
       tutorialDone: false,
     };
   },
@@ -1106,7 +1140,7 @@ const Ach = {
   check() {
     const S = Save.data; let any = false;
     for (const a of ACHIEVEMENTS) {
-      if (!S.achievements[a.id] && a.check(S)) { S.achievements[a.id] = Date.now(); any = true; UI.toast(a.name, 'LOGRO DESBLOQUEADO'); Sfx.play('achievement'); }
+      if (!S.achievements[a.id] && a.check(S)) { S.achievements[a.id] = Date.now(); any = true; UI.toast(a.name, 'LOGRO DESBLOQUEADO'); Sfx.play('achievement'); Analytics.track('unlock_achievement', { achievement_id: a.id }); }
     }
     if (any) Save.save();
   },
@@ -1158,6 +1192,7 @@ const Game = {
     else if (this.endless) HUD.banner('MODO INFINITO', 'Sobrevive tanto como puedas', '#b28cff');
     else HUD.banner('NIVEL ' + (index + 1), cfg.name, hslToHex(cfg.hue, 95, 68));
     Save.data.stats.games++;
+    Analytics.track('game_start', { level: this.endless ? 'infinito' : index + 1, mode: this.endless ? 'endless' : 'levels', tutorial: !!this.tutorial });
   },
 
   /** Genera rocas, grietas y nebulosas del nivel. */
@@ -1304,6 +1339,7 @@ const Game = {
     if (e.type === 'splitter') for (let i = 0; i < 2; i++) { const m = this.spawnEnemy('mini', e.x + rand(-12, 12), e.y + rand(-12, 12), 0); const a = rand(0, TAU); m.vx = Math.cos(a) * 260; m.vy = Math.sin(a) * 260; }
     if (big) {
       Save.data.stats.bossKills++;
+      Analytics.track('boss_defeated', { level: this.endless ? 'infinito' : this.levelIndex + 1, time_sec: Math.round(this.elapsed) });
       this.boss = null; $('#boss-bar').classList.add('hidden'); this.slowmo(0.25, 1.2);
       this.enemies.forEach(o => { if (!o.dead && o !== e) this.killEnemy(o); });
       this.eBullets.length = 0;
@@ -1696,6 +1732,7 @@ const Game = {
       this.pushRecord(label);
       Save.save(); Ach.check();
       Sfx.stopMusic(); Sfx.setDuck(1);
+      Analytics.track('level_complete', { level: i + 1, stars, score: this.score, time_sec: Math.round(this.elapsed), max_combo: this.maxCombo, perfect, hp_left: this.player.hp });
       UI.showVictory({ stars, prevStars, timeOk, comboOk, perfect, timeBonus, hpBonus, bonusCoins, newRecord, unlockedEndless: i === 4 && prevStars === 0 });
       Sfx.play('victory');
     } else {
@@ -1709,6 +1746,8 @@ const Game = {
       this.pushRecord(label);
       Save.save(); Ach.check();
       Sfx.stopMusic(); Sfx.setDuck(1);
+      if (this.endless) Analytics.track('endless_end', { wave: this.waveN + 1, time_sec: Math.round(this.elapsed), score: this.score });
+      else Analytics.track('level_fail', { level: this.levelIndex + 1, fragments: this.fragsGot, time_sec: Math.round(this.elapsed), score: this.score, boss_active: !!this.boss });
       UI.showDefeat(newRecord);
       Sfx.play('defeat');
     }
@@ -1737,6 +1776,7 @@ const Game = {
     Loop.last = performance.now();
   },
   quitToMenu() {
+    if (this.running) Analytics.track('level_quit', { level: this.endless ? 'infinito' : this.levelIndex + 1, time_sec: Math.round(this.elapsed) });
     if (this.running) { Save.data.stats.time += this.elapsed; Save.data.coins += this.runCoins; Save.data.stats.coinsEarned += this.runCoins; Save.save(); Ach.check(); }
     this.running = false; this.paused = false; this.state = 'menu';
     $('#hud').classList.add('hidden'); $('#touch').classList.add('hidden'); Tutorial.hide();
@@ -2144,6 +2184,7 @@ const Tutorial = {
     if (tut.step === this.steps.length - 1 && tut.t > 4) this.finish();
   },
   finish() {
+    Analytics.track(Game.tutorial && Game.tutorial.step < this.steps.length - 1 ? 'tutorial_skip' : 'tutorial_complete', { step: Game.tutorial ? Game.tutorial.step + 1 : 0 });
     Game.tutorial = null; this.hide(); Save.data.tutorialDone = true; Save.save();
     Game.spawnT = 1.5; Game.waveT = 30;
     HUD.banner('¡A JUGAR!', 'Reúne los fragmentos estelares', '#4ff7ff');
@@ -2337,6 +2378,7 @@ const UI = {
     const cost = u.cost[lv];
     if (S.coins < cost) { Sfx.play('deny'); btn.classList.remove('shake'); void btn.offsetWidth; btn.classList.add('shake'); this.toastPlain('Te falta ' + fmtNum(cost - S.coins) + ' de esencia'); return; }
     S.coins -= cost; S.upgrades[id]++; Save.save(); Sfx.play('buy');
+    Analytics.track('upgrade_purchase', { upgrade: id, upgrade_level: S.upgrades[id], cost });
     this.renderShop(); Ach.check();
   },
   renderSettings() {
@@ -2347,6 +2389,7 @@ const UI = {
     $('#set-audio').classList.toggle('on', !s.muted);
     $('#set-shake').classList.toggle('on', s.shake);
     $('#set-fps').classList.toggle('on', s.fps);
+    $('#set-analytics').classList.toggle('on', s.analytics !== false);
     $$('#set-quality button').forEach(b => b.classList.toggle('on', b.dataset.q === s.quality));
   },
   renderRecords(tab) {
@@ -2475,6 +2518,7 @@ const UI = {
     $('#set-audio').addEventListener('click', () => this.toggleMute());
     $('#set-shake').addEventListener('click', () => { s().shake = !s().shake; Save.save(); Sfx.play('click'); this.renderSettings(); });
     $('#set-fps').addEventListener('click', () => { s().fps = !s().fps; Save.save(); Sfx.play('click'); this.renderSettings(); $('#fps').classList.toggle('hidden', !s().fps); });
+    $('#set-analytics').addEventListener('click', () => { s().analytics = s().analytics === false; Save.save(); Analytics.setEnabled(s().analytics); Sfx.play('click'); this.renderSettings(); });
     $$('#set-quality button').forEach(b => b.addEventListener('click', () => { s().quality = b.dataset.q; Save.save(); Sfx.play('click'); View.resize(); this.renderSettings(); }));
   },
 };
@@ -2499,6 +2543,7 @@ const Loop = {
 /* ============================== ARRANQUE ============================== */
 async function boot() {
   Save.load();
+  Analytics.init();
   const steps = [
     ['Cargando recuerdos del faro…', () => {}],
     ['Despertando las estrellas…', () => Sprites.buildStars()],
