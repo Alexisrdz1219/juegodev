@@ -391,6 +391,12 @@ body.touch .hud-dash{display:none}
 @media (prefers-reduced-motion:reduce){*{animation-duration:.01s!important;transition-duration:.01s!important}}
 </style>
 </head>
+<script async src="https://www.googletagmanager.com/gtm.js?id=GTM-KCMXV4HT"></script>
+<script>
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+</script>
 <body>
 <canvas id="game" aria-label="Lienzo del juego"></canvas>
 
@@ -721,7 +727,7 @@ const Icons = {
 /* Pega aquí tu ID de medición de Google Analytics 4 (formato G-XXXXXXXXXX).
    Si lo dejas vacío, el juego no envía nada. Solo funciona cuando el juego
    está publicado en una web (http/https), no al abrir el archivo local. */
-const GA_MEASUREMENT_ID = '';
+const GA_MEASUREMENT_ID = 'G-MPSX2W64HL';
 const Analytics = {
   ready: false,
   canSend() {
